@@ -1,6 +1,4 @@
 ﻿// ═══════════════════════════════════════════════════════════════════════
-//  SAMPLE 1 — Checkpoint e Reidratação (CheckpointAndRehydrate)
-//
 //  Cenário: reembolso de despesa de funcionário.
 //  Demonstra: salvar checkpoints + criar NOVA instância de workflow
 //             que retoma o estado salvo (cross-process / pós-restart).
@@ -11,7 +9,7 @@ using CheckpointRehydrate.Models;
 using Microsoft.Agents.AI.Workflows;
 
 Print("══════════════════════════════════════════════════════");
-Print("  SAMPLE 1 — Checkpoint e Reidratação");
+Print("  Checkpoint e Reidratação");
 Print("  Cenário: Reembolso de Despesa de Funcionário");
 Print("══════════════════════════════════════════════════════");
 
