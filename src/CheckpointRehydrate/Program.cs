@@ -28,11 +28,6 @@ var request = new ExpenseRequest(
 var policyExecutor = new PolicyCheckExecutor();
 var financeExecutor = new FinanceExecutor();
 
-Workflow BuildWorkflow() =>
-    new WorkflowBuilder(policyExecutor)
-        .AddEdge(policyExecutor, financeExecutor)
-        .Build();
-
 // ── EXECUÇÃO ORIGINAL com checkpoint ─────────────────────────────────
 Print("\n▶ FASE 1 — Executando workflow original...\n", ConsoleColor.DarkCyan);
 
@@ -92,6 +87,12 @@ if (checkpoints.Count >= 1)
 }
 
 Print("\n══════════════════════════════════════════════════════\n");
+return;
+
+Workflow BuildWorkflow() =>
+    new WorkflowBuilder(policyExecutor)
+        .AddEdge(policyExecutor, financeExecutor)
+        .Build();
 
 static void Print(string msg, ConsoleColor color = ConsoleColor.Gray)
 {

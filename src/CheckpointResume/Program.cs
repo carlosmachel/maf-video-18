@@ -1,12 +1,18 @@
 ﻿// ═══════════════════════════════════════════════════════════════════════
-//  Cenário: onboarding de novo funcionário com falha transitória simulada
-//           no WelcomeKit para demonstrar Resume após checkpoint.
+//  Cenário: folha de pagamento com recálculo de IR via Resume.
 //
-//  FASE 1: Falha controlada no WelcomeKit (uma única vez).
-//  FASE 2: Resume do último checkpoint (step 1 não é re-executado).
+//  Demonstra: Resume = workflow concluído com sucesso → restore de
+//             checkpoint → re-execução na MESMA instância de run.
 //
-//  Ponto-chave: Resume opera na MESMA instância de run.
-//               É o padrão para retry local, não para cross-process.
+//  Caso real:
+//    RH fechou a folha de Maio com alíquota de IR 15% (incorreta).
+//    Após auditoria, a alíquota correta é 22%.
+//    Com Resume, os dados do funcionário (passo caro / ERP) já estão
+//    no Checkpoint #1 — não são recarregados. Só CalculateSalary e
+//    GeneratePayslip re-executam com a alíquota corrigida.
+//
+//  FASE 1: Folha gerada com alíquota 15% (errada).
+//  FASE 2: Resume do Checkpoint #1 com alíquota corrigida 22%.
 // ═══════════════════════════════════════════════════════════════════════
 
 using CheckpointResume.Executors;
@@ -15,123 +21,124 @@ using Microsoft.Agents.AI.Workflows;
 
 Print("══════════════════════════════════════════════════════");
 Print("  Checkpoint e Resume");
-Print("  Cenário: Onboarding de Novo Funcionário");
+Print("  Cenário: Recálculo de Folha de Pagamento");
 Print("══════════════════════════════════════════════════════");
 
-var hire = new NewHireRequest(
-    EmployeeId: "EMP-0412",
-    FullName:   "Fernanda Oliveira Costa",
-    Department: "Engenharia",
-    Role:       "Software Engineer",
-    StartDate:  new DateTime(2025, 6, 2)
+var request = new PayrollRequest(
+    EmployeeId:  "EMP-1042",
+    Name:        "Fernanda Oliveira Costa",
+    Department:  "Engenharia",
+    GrossSalary: 12_500m,
+    Period:      "Maio/2026"
 );
 
-// ── Workflow ─────────────────────────────────────────────────────────
-//  NewHireRequest
-//       │
-//  [AccessProvision]  → checkpoint #1 após conclusão
-//       │ AccessProvisionResult
-//  [WelcomeKit]       → checkpoint #2 após conclusão
-//       │ (AccessProvisionResult, WelcomeKitResult)
-//  [OnboardingSummary]
-//       │ OnboardingResult
+// ── Executors ─────────────────────────────────────────────────────────
+var loadEmployeeDataExecutor = new LoadEmployeeDataExecutor();
+var calculateSalaryExecutor  = new CalculateSalaryExecutor(taxRate: 0.15m); // alíquota inicial (errada)
+var generatePayslipExecutor  = new GeneratePayslipExecutor();
 
 var checkpointManager = CheckpointManager.CreateInMemory();
 var checkpoints = new List<CheckpointInfo>();
 
-var workflow = BuildWorkflow(failWelcomeKitOnce: true);
+var workflow = BuildWorkflow();
 
-// ── FASE 1 — Execução com falha simulada no WelcomeKit ────────────────
-Print("\n▶ FASE 1 — Executando workflow (com falha simulada no WelcomeKit)...\n",
-    ConsoleColor.DarkCyan);
+// ── FASE 1 — Execução completa com alíquota incorreta ─────────────────
+Print("\n▶ FASE 1 — Gerando folha com alíquota 15% (incorreta)...\n", ConsoleColor.DarkCyan);
 
-var run = await InProcessExecution.RunStreamingAsync(workflow, hire, checkpointManager);
-var failedInPhase1 = false;
+StreamingRun run = await InProcessExecution.RunStreamingAsync(workflow, request, checkpointManager);
 
-try
+await foreach (var evt in run.WatchStreamAsync())
 {
+    switch (evt)
+    {
+        case ExecutorCompletedEvent ec:
+            Print($"  * Executor {ec.ExecutorId} concluído.", ConsoleColor.DarkGray);
+            break;
+
+        case SuperStepCompletedEvent ss:
+        {
+            var cp = ss.CompletionInfo?.Checkpoint;
+            if (cp is not null)
+            {
+                checkpoints.Add(cp);
+                Print($"  💾 Checkpoint #{checkpoints.Count} salvo — {cp.CheckpointId[..8]}...", ConsoleColor.DarkGreen);
+            }
+            break;
+        }
+
+        case WorkflowOutputEvent:
+            Print("\n  ✅ Folha gerada com alíquota 15%.", ConsoleColor.Green);
+            break;
+
+        case WorkflowErrorEvent err:
+            Print($"\n  ❌ Erro: {err.Exception?.Message}", ConsoleColor.Red);
+            break;
+    }
+}
+
+// ── FASE 2 — RH corrige alíquota + Resume do Checkpoint #1 ────────────
+//
+//  Resume opera na MESMA instância de run após conclusão com sucesso.
+//  Checkpoint #1 tem o estado de LoadEmployeeData salvo — esse executor
+//  NÃO re-executa (OnCheckpointRestoredAsync restaura o estado do ERP).
+//  Apenas CalculateSalary e GeneratePayslip re-executam com nova alíquota.
+
+Print("\n▶ FASE 2 — RH corrigiu alíquota: 15% → 22%. Recalculando...\n", ConsoleColor.DarkCyan);
+
+if (checkpoints.Count >= 1)
+{
+    // Ajusta a alíquota no executor — válido para a próxima execução
+    calculateSalaryExecutor.TaxRate = 0.22m;
+
+    // Restaura para o Checkpoint #1 (pós-LoadEmployeeData) e re-executa
+    await run.RestoreCheckpointAsync(checkpoints[0], CancellationToken.None);
+
     await foreach (var evt in run.WatchStreamAsync())
     {
-        if (evt.GetType().Name.Contains("Failed", StringComparison.OrdinalIgnoreCase))
+        switch (evt)
         {
-            failedInPhase1 = true;
-            Print($"\n  ❌ FASE 1 registrou evento de falha: {evt.GetType().Name}", ConsoleColor.Red);
-        }
+            case ExecutorCompletedEvent ec:
+                Print($"  * Executor {ec.ExecutorId} concluído.", ConsoleColor.DarkGray);
+                break;
 
-        if (evt is SuperStepCompletedEvent ss)
-        {
-            var cp = ss.CompletionInfo?.Checkpoint;
-            if (cp is not null)
+            case SuperStepCompletedEvent ss:
             {
-                checkpoints.Add(cp);
-                Print($"  💾 Checkpoint #{checkpoints.Count} salvo — {cp.CheckpointId[..8]}...",
-                    ConsoleColor.DarkGreen);
+                var cp = ss.CompletionInfo?.Checkpoint;
+                if (cp is not null)
+                {
+                    checkpoints.Add(cp);
+                    Print($"  💾 Checkpoint #{checkpoints.Count} salvo — {cp.CheckpointId[..8]}...", ConsoleColor.DarkGreen);
+                }
+                break;
             }
+
+            case WorkflowOutputEvent:
+                Print("\n  ✅ Holerite corrigido emitido (alíquota 22%).", ConsoleColor.Green);
+                break;
+
+            case WorkflowErrorEvent err:
+                Print($"\n  ❌ Erro: {err.Exception?.Message}", ConsoleColor.Red);
+                break;
         }
-        if (evt is WorkflowOutputEvent)
-            Print("\n  ✅ Workflow concluído sem falha (não esperado neste demo).", ConsoleColor.Green);
     }
-}
-catch (Exception ex)
-{
-    failedInPhase1 = true;
-    Print($"\n  ❌ FASE 1 interrompida por falha simulada: {ex.Message}", ConsoleColor.Red);
-}
 
-// ── FASE 2 — Resume do último checkpoint (mesmo run) ─────────────────
-//
-//  Restauramos o checkpoint mais recente na MESMA instância de run.
-//  O step já concluído (AccessProvision) NÃO é re-executado —
-//  seu estado é carregado do checkpoint via OnCheckpointRestoredAsync.
-//  A execução retoma a partir do próximo passo pendente.
-
-Print("\n▶ FASE 2 — Resume do último checkpoint após falha (step 1 não re-executado)...\n",
-    ConsoleColor.DarkCyan);
-
-if (failedInPhase1 && checkpoints.Count > 0)
-{
-    var resumedWorkflow = BuildWorkflow(failWelcomeKitOnce: false);
-    var resumedRun = await InProcessExecution.ResumeStreamingAsync(resumedWorkflow, checkpoints[^1], checkpointManager);
-
-    await foreach (var evt in resumedRun.WatchStreamAsync())
-    {
-        if (evt is SuperStepCompletedEvent ss)
-        {
-            var cp = ss.CompletionInfo?.Checkpoint;
-            if (cp is not null)
-            {
-                checkpoints.Add(cp);
-                Print($"  💾 Checkpoint #{checkpoints.Count} salvo — {cp.CheckpointId[..8]}...",
-                    ConsoleColor.DarkGreen);
-            }
-        }
-        if (evt is WorkflowOutputEvent)
-            Print("\n  ✅ Resume concluído — AccessProvision ficou no checkpoint; WelcomeKit + Summary foram reprocessados.", ConsoleColor.Green);
-    }
-}
-else if (!failedInPhase1)
-{
-    Print("  ℹ️ Nenhuma falha ocorreu na FASE 1; nada para retomar.", ConsoleColor.DarkYellow);
-}
-else
-{
-    Print("  ⚠️ Falhou antes de qualquer checkpoint estar disponível.", ConsoleColor.DarkYellow);
+    Print("\n  💡 Ponto-chave:", ConsoleColor.White);
+    Print("     LoadEmployeeData NÃO re-executou — consulta ao ERP veio do Checkpoint #1.");
+    Print("     CalculateSalary + GeneratePayslip re-executaram com alíquota corrigida.");
+    Print("\n  Resume vs Rehydrate:", ConsoleColor.White);
+    Print("     Resume    → mesma instância, run JÁ CONCLUÍDO → recalcular/replay.");
+    Print("     Rehydrate → nova instância                    → recovery após falha/crash.");
 }
 
+await run.DisposeAsync();
 Print("\n══════════════════════════════════════════════════════\n");
 return;
 
-Workflow BuildWorkflow(bool failWelcomeKitOnce)
-{
-    var accessProvisionExecutor = new AccessProvisionExecutor();
-    var welcomeKitExecutor = new WelcomeKitExecutor(failWelcomeKitOnce);
-    var onboardingSummaryExecutor = new OnboardingSummaryExecutor();
-
-    return new WorkflowBuilder(accessProvisionExecutor)
-        .AddEdge(accessProvisionExecutor, welcomeKitExecutor)
-        .AddEdge(welcomeKitExecutor, onboardingSummaryExecutor)
+Workflow BuildWorkflow() =>
+    new WorkflowBuilder(loadEmployeeDataExecutor)
+        .AddEdge(loadEmployeeDataExecutor, calculateSalaryExecutor)
+        .AddEdge(calculateSalaryExecutor, generatePayslipExecutor)
         .Build();
-}
 
 static void Print(string msg, ConsoleColor color = ConsoleColor.Gray)
 {

@@ -38,7 +38,7 @@ internal sealed class FinanceExecutor()
         Console.WriteLine($"  ✅ {summary}");
         Console.ResetColor();
 
-        await context.SendMessageAsync(_result, cancellationToken: cancellationToken);
+        await context.YieldOutputAsync(_result, cancellationToken);
     }
     
     protected override ValueTask OnCheckpointingAsync(
