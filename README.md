@@ -1,6 +1,6 @@
 # Ep. 18 — Workflow checkpoints: Resume vs. Rehydrate
 
-> Part of the **Microsoft Agent Framework** video series on [AzureBrasil.Cloud](https://azurebrasil.cloud) (PT-BR). All episodes: [maf-azurebrasil-hub](https://carlosmachel.github.io/maf-azurebrasil-hub/)
+> ▶️ **Watch the video (PT-BR):** [Checkpoints no Microsoft Agent Framework: Como Construir Workflows Resilientes de Verdade](https://www.youtube.com/watch?v=HzdGRxgKflQ&list=PLagWy4RVE5D-zG5tHWz5f_Vt8Mp6p1F--) · Part of the [Microsoft Agent Framework series](https://github.com/carlosmachel/maf-azurebrasil-hub) on AzureBrasil.Cloud, with code for every episode.
 
 Two business scenarios that show how `Microsoft.Agents.AI.Workflows` checkpoints let a workflow continue from a saved state instead of starting from scratch. **No LLM or Azure resources required.**
 
